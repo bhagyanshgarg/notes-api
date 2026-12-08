@@ -30,27 +30,41 @@ func ErrorHandler() gin.HandlerFunc {
 func toResponse(c *gin.Context, err error) (int, response.ErrorResponse) {
 	var (
 		appErr    *AppErr
+		invalid   *service.InvalidError
 		syntaxErr *json.SyntaxError
 		typeErr   *json.UnmarshalTypeError
+		badID     *badIDError
 	)
+	invalidBody := func(details map[string]string) (int, response.ErrorResponse) {
+		return http.StatusBadRequest, response.ErrorResponse{Code: response.CodeValidationFailed, Message: "Request body is invalid", Details: details}
+	}
+
 	if details, ok := response.ValidationDetails(err); ok {
-		return http.StatusBadRequest, response.New("validation_failed", "invalid request", details)
+		return invalidBody(details)
 	}
 	switch {
+	case errors.As(err, &badID):
+		return http.StatusBadRequest, response.ErrorResponse{Code: response.CodeValidationFailed, Message: "Request is invalid",
+			Details: map[string]string{"id": "must be a positive number"}}
 	case errors.As(err, &appErr):
-		return appErr.Status, response.New(appErr.Code, appErr.Message, nil)
+		return appErr.Status, response.ErrorResponse{Code: appErr.Code, Message: appErr.Message}
 	case errors.Is(err, service.ErrNotFound):
-		return http.StatusNotFound, response.New("not_found", "note not found", nil)
-	case errors.Is(err, service.ErrInvalidNote):
-		return http.StatusBadRequest, response.New("validation_failed", err.Error(), nil)
+		return http.StatusNotFound, response.ErrorResponse{Code: response.CodeNotFound, Message: "Resource not found"}
+	case errors.As(err, &invalid):
+		return invalidBody(map[string]string{invalid.Field: invalid.Message})
 	case errors.As(err, &syntaxErr), errors.As(err, &typeErr), errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
-		return http.StatusBadRequest, response.New("bad_request", "request body is not valid JSON", nil)
+		return invalidBody(nil)
 	default:
 		// Unexpected: log the details, send a short message. Raw errors leak internals.
 		slog.Error("request failed", "method", c.Request.Method, "path", c.Request.URL.Path, "error", err)
-		return http.StatusInternalServerError, response.New("internal_error", "internal error", nil)
+		return http.StatusInternalServerError, response.ErrorResponse{Code: response.CodeInternal, Message: "Something went wrong"}
 	}
 }
+
+// badIDError is returned by parseID when the :id segment is not a number.
+type badIDError struct{}
+
+func (*badIDError) Error() string { return "id must be a positive number" }
 
 // AppErr aliases response.AppError so this file reads naturally.
 type AppErr = response.AppError
@@ -59,6 +73,6 @@ type AppErr = response.AppError
 func Recovery() gin.HandlerFunc {
 	return gin.CustomRecovery(func(c *gin.Context, recovered any) {
 		slog.Error("panic recovered", "method", c.Request.Method, "path", c.Request.URL.Path, "panic", recovered)
-		c.AbortWithStatusJSON(http.StatusInternalServerError, response.New("internal_error", "internal error", nil))
+		c.AbortWithStatusJSON(http.StatusInternalServerError, response.ErrorResponse{Code: response.CodeInternal, Message: "Something went wrong"})
 	})
 }

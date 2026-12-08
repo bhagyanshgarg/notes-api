@@ -36,7 +36,7 @@ func NewRouter(h *NoteHandler) *gin.Engine {
 	response.UseJSONFieldNames()
 	r := gin.New()
 	r.Use(gin.Logger(), Recovery(), ErrorHandler())
-	r.NoRoute(func(c *gin.Context) { _ = c.Error(response.NotFound("route not found")) })
+	r.NoRoute(func(c *gin.Context) { _ = c.Error(response.NotFound("Route not found")) })
 
 	v1 := r.Group("/api/v1")
 	v1.POST("/notes", h.create)
@@ -127,7 +127,7 @@ func searchParam(c *gin.Context) string {
 func parseID(c *gin.Context) (uint, bool) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
-		_ = c.Error(response.BadRequest("id must be a positive number"))
+		_ = c.Error(&badIDError{})
 		return 0, false
 	}
 	return uint(id), true

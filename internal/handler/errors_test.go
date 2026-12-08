@@ -40,8 +40,13 @@ func decode(t *testing.T, rec *httptest.ResponseRecorder) response.ErrorResponse
 	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
 		t.Fatalf("body %q is not JSON: %v", rec.Body.String(), err)
 	}
-	if len(raw) != 3 || raw["error"] == nil || raw["message"] == nil || string(raw["details"]) == "null" || raw["details"] == nil {
-		t.Fatalf("body %s must have exactly error, message and details (an object)", rec.Body.String())
+	for k := range raw {
+		if k != "code" && k != "message" && k != "details" {
+			t.Fatalf("unexpected field %q in %s", k, rec.Body.String())
+		}
+	}
+	if raw["code"] == nil || raw["message"] == nil {
+		t.Fatalf("body %s must have code and message", rec.Body.String())
 	}
 	var er response.ErrorResponse
 	_ = json.Unmarshal(rec.Body.Bytes(), &er)
@@ -54,7 +59,7 @@ func TestValidationErrorFormat(t *testing.T) {
 		t.Fatalf("code = %d", rec.Code)
 	}
 	er := decode(t, rec)
-	if er.Error != "validation_failed" || er.Details["title"] != "must be at least 2 characters" ||
+	if er.Code != "VALIDATION_FAILED" || er.Details["title"] != "must be at least 2 characters" ||
 		er.Details["priority"] != "must be one of: low medium high" {
 		t.Errorf("got %+v", er)
 	}
@@ -85,15 +90,15 @@ func TestAllErrorsShareOneFormat(t *testing.T) {
 		code         int
 		errCode      string
 	}{
-		{"bad json", nil, "POST", "/api/v1/notes", `oops`, 400, "bad_request"},
-		{"empty body", nil, "POST", "/api/v1/notes", ``, 400, "bad_request"},
-		{"wrong type", nil, "POST", "/api/v1/notes", `{"title":5}`, 400, "bad_request"},
-		{"bad id", nil, "GET", "/api/v1/notes/abc", ``, 400, "bad_request"},
-		{"blank title (service rule)", nil, "POST", "/api/v1/notes", `{"title":"   "}`, 400, "validation_failed"},
-		{"unknown id", service.ErrNotFound, "GET", "/api/v1/notes/1", ``, 404, "not_found"},
-		{"unknown id on delete", service.ErrNotFound, "DELETE", "/api/v1/notes/1", ``, 404, "not_found"},
-		{"unknown route", nil, "GET", "/nope", ``, 404, "not_found"},
-		{"database failure", errors.New("pq: relation \"notes\" does not exist"), "GET", "/api/v1/notes", ``, 500, "internal_error"},
+		{"bad json", nil, "POST", "/api/v1/notes", `oops`, 400, "VALIDATION_FAILED"},
+		{"empty body", nil, "POST", "/api/v1/notes", ``, 400, "VALIDATION_FAILED"},
+		{"wrong type", nil, "POST", "/api/v1/notes", `{"title":5}`, 400, "VALIDATION_FAILED"},
+		{"bad id", nil, "GET", "/api/v1/notes/abc", ``, 400, "VALIDATION_FAILED"},
+		{"blank title (service rule)", nil, "POST", "/api/v1/notes", `{"title":"   "}`, 400, "VALIDATION_FAILED"},
+		{"unknown id", service.ErrNotFound, "GET", "/api/v1/notes/1", ``, 404, "NOT_FOUND"},
+		{"unknown id on delete", service.ErrNotFound, "DELETE", "/api/v1/notes/1", ``, 404, "NOT_FOUND"},
+		{"unknown route", nil, "GET", "/nope", ``, 404, "NOT_FOUND"},
+		{"database failure", errors.New("pq: relation \"notes\" does not exist"), "GET", "/api/v1/notes", ``, 500, "INTERNAL"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -102,8 +107,8 @@ func TestAllErrorsShareOneFormat(t *testing.T) {
 				t.Fatalf("code = %d, want %d (%s)", rec.Code, tc.code, rec.Body.String())
 			}
 			er := decode(t, rec)
-			if er.Error != tc.errCode {
-				t.Errorf("error = %q, want %q", er.Error, tc.errCode)
+			if er.Code != tc.errCode {
+				t.Errorf("code = %q, want %q", er.Code, tc.errCode)
 			}
 			if strings.Contains(rec.Body.String(), "pq:") || strings.Contains(rec.Body.String(), "notes\"") {
 				t.Errorf("internal detail leaked: %s", rec.Body.String())
@@ -129,7 +134,7 @@ func TestPanicReturnsStandard500AndServerKeepsRunning(t *testing.T) {
 		rec := httptest.NewRecorder()
 		rec.Code = resp.StatusCode
 		rec.Body.Write(data)
-		if resp.StatusCode != 500 || decode(t, rec).Error != "internal_error" || strings.Contains(string(data), "boom") {
+		if resp.StatusCode != 500 || decode(t, rec).Code != "INTERNAL" || strings.Contains(string(data), "boom") {
 			t.Fatalf("got %d %s", resp.StatusCode, data)
 		}
 	}

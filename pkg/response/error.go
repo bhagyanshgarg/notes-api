@@ -13,21 +13,20 @@ import (
 	"github.com/go-playground/validator/v10"
 )
 
-// ErrorResponse is the JSON body of every error: the same three fields each time.
-//
-//	{"error":"validation_failed","message":"invalid request","details":{"title":"must be at least 2 characters"}}
-type ErrorResponse struct {
-	Error   string            `json:"error"`   // short machine-readable code
-	Message string            `json:"message"` // sentence for humans
-	Details map[string]string `json:"details"` // field -> message; empty when not field-specific
-}
+// Error codes sent in ErrorResponse.Code.
+const (
+	CodeValidationFailed = "VALIDATION_FAILED"
+	CodeNotFound         = "NOT_FOUND"
+	CodeInternal         = "INTERNAL"
+)
 
-// New builds an ErrorResponse whose details object is never null.
-func New(code, message string, details map[string]string) ErrorResponse {
-	if details == nil {
-		details = map[string]string{}
-	}
-	return ErrorResponse{Error: code, Message: message, Details: details}
+// ErrorResponse is the JSON body of every error.
+//
+//	{"code":"VALIDATION_FAILED","message":"Request body is invalid","details":{"title":"must be at least 2 characters"}}
+type ErrorResponse struct {
+	Code    string            `json:"code"`              // short machine-readable code
+	Message string            `json:"message"`           // sentence for humans
+	Details map[string]string `json:"details,omitempty"` // field -> message, for validation errors
 }
 
 // AppError is an error that already knows its HTTP status and public message.
@@ -39,12 +38,8 @@ type AppError struct {
 
 func (e *AppError) Error() string { return e.Message }
 
-func BadRequest(message string) *AppError {
-	return &AppError{Status: http.StatusBadRequest, Code: "bad_request", Message: message}
-}
-
 func NotFound(message string) *AppError {
-	return &AppError{Status: http.StatusNotFound, Code: "not_found", Message: message}
+	return &AppError{Status: http.StatusNotFound, Code: CodeNotFound, Message: message}
 }
 
 // ValidationDetails turns validator errors into a field -> message map.

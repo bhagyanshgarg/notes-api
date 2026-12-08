@@ -66,11 +66,20 @@ func (s *NoteService) Delete(ctx context.Context, id uint) error {
 	return s.repo.Delete(ctx, id)
 }
 
+// InvalidError says which field broke a rule. It matches ErrInvalidNote with errors.Is.
+type InvalidError struct {
+	Field   string
+	Message string
+}
+
+func (e *InvalidError) Error() string { return fmt.Sprintf("%s %s", e.Field, e.Message) }
+func (e *InvalidError) Unwrap() error { return ErrInvalidNote }
+
 // build applies the note rules: the title is trimmed and must have at least 2 characters.
 func build(title, body, priority string, pinned bool) (model.Note, error) {
 	title = strings.TrimSpace(title)
 	if len([]rune(title)) < 2 {
-		return model.Note{}, fmt.Errorf("%w: title must have at least 2 characters", ErrInvalidNote)
+		return model.Note{}, &InvalidError{Field: "title", Message: "must have at least 2 characters"}
 	}
 	return model.Note{Title: title, Body: body, Pinned: pinned, Priority: priority}, nil
 }

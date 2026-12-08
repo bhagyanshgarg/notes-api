@@ -38,12 +38,12 @@ Rules: `title` is required, 2-200 characters after trimming; `body` is at most 1
 ### Errors
 
 Invalid input → 400, unknown ID or route → 404, anything unexpected (including a panic) → 500.
-Every error has the same three fields; `details` maps field names to messages and is `{}` when the error is not about one field:
+Every error has `code` and `message`; validation errors add `details`, a map of field name to message:
 
 ```json
 {
-  "error": "validation_failed",
-  "message": "invalid request",
+  "code": "VALIDATION_FAILED",
+  "message": "Request body is invalid",
   "details": {
     "title": "must be at least 2 characters",
     "priority": "must be one of: low medium high"
@@ -51,12 +51,11 @@ Every error has the same three fields; `details` maps field names to messages an
 }
 ```
 
-| Status | `error` | When |
+| Status | `code` | When |
 |---|---|---|
-| 400 | `validation_failed` | a field breaks a rule |
-| 400 | `bad_request` | body is not valid JSON, or the id is not a number |
-| 404 | `not_found` | unknown note or route |
-| 500 | `internal_error` | anything unexpected; details are logged, never sent |
+| 400 | `VALIDATION_FAILED` | a field breaks a rule, the body is not valid JSON, or the id is not a number |
+| 404 | `NOT_FOUND` | unknown note or route |
+| 500 | `INTERNAL` | anything unexpected (including a panic); details are logged, never sent |
 
 ## Try it
 
