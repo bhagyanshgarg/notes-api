@@ -10,17 +10,19 @@ import (
 	"github.com/bhagyanshgarg/notes-api/internal/model"
 )
 
+// Connect opens the database; TranslateError turns driver errors into gorm's
+// sentinel errors such as gorm.ErrDuplicatedKey.
 func Connect(dsn string) (*gorm.DB, error) {
-	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{TranslateError: true})
 	if err != nil {
 		return nil, fmt.Errorf("connect to database: %w", err)
 	}
 	return db, nil
 }
 
-// Migrate creates or updates the notes table.
+// Migrate creates or updates the notes and users tables.
 func Migrate(db *gorm.DB) error {
-	if err := db.AutoMigrate(&model.Note{}); err != nil {
+	if err := db.AutoMigrate(&model.Note{}, &model.User{}); err != nil {
 		return fmt.Errorf("migrate: %w", err)
 	}
 	return nil

@@ -30,7 +30,7 @@ func (s stubRepo) Delete(context.Context, uint) error { return s.err }
 
 func stubRouter(repoErr error) *gin.Engine {
 	gin.SetMode(gin.TestMode)
-	return NewRouter(NewNoteHandler(service.NewNoteService(stubRepo{err: repoErr})))
+	return NewRouter(NewNoteHandler(service.NewNoteService(stubRepo{err: repoErr})), NewAuthHandler(service.NewAuthService(nil, "x")))
 }
 
 // decode checks that the body has exactly the three standard fields.

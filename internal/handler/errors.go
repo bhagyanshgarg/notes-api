@@ -48,6 +48,10 @@ func toResponse(c *gin.Context, err error) (int, response.ErrorResponse) {
 			Details: map[string]string{"id": "must be a positive number"}}
 	case errors.As(err, &appErr):
 		return appErr.Status, response.ErrorResponse{Code: appErr.Code, Message: appErr.Message}
+	case errors.Is(err, service.ErrEmailTaken):
+		return http.StatusConflict, response.ErrorResponse{Code: response.CodeConflict, Message: "Email is already registered"}
+	case errors.Is(err, service.ErrInvalidCredentials):
+		return http.StatusUnauthorized, response.ErrorResponse{Code: response.CodeUnauthorized, Message: "Invalid email or password"}
 	case errors.Is(err, service.ErrNotFound):
 		return http.StatusNotFound, response.ErrorResponse{Code: response.CodeNotFound, Message: "Resource not found"}
 	case errors.As(err, &invalid):
