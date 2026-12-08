@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -25,6 +27,10 @@ type Config struct {
 	DatabaseURL string
 	JWTSecret   string
 	LogLevel    string
+	// CORSAllowedOrigins are the browser origins (scheme://host[:port]) allowed to call the API; empty means none.
+	CORSAllowedOrigins []string
+	// TrustedProxies are the IPs/CIDRs whose X-Forwarded-For header is believed; empty means none.
+	TrustedProxies []string
 }
 
 // Load reads settings from the environment, after loading .env if it exists
@@ -38,6 +44,9 @@ func Load() (Config, error) {
 		DatabaseURL: os.Getenv("DATABASE_URL"),
 		JWTSecret:   os.Getenv("JWT_SECRET"),
 		LogLevel:    strings.ToLower(getenv("LOG_LEVEL", defaultLogLevel)),
+
+		CORSAllowedOrigins: splitList(os.Getenv("CORS_ALLOWED_ORIGINS")),
+		TrustedProxies:     splitList(os.Getenv("TRUSTED_PROXIES")),
 	}
 
 	if cfg.DatabaseURL == "" {
@@ -57,7 +66,40 @@ func Load() (Config, error) {
 	default:
 		return Config{}, fmt.Errorf("LOG_LEVEL must be debug, info, warn or error, got %q", cfg.LogLevel)
 	}
+	for _, o := range cfg.CORSAllowedOrigins {
+		if err := validOrigin(o); err != nil {
+			return Config{}, fmt.Errorf("CORS_ALLOWED_ORIGINS: %w", err)
+		}
+	}
+	for _, p := range cfg.TrustedProxies {
+		if net.ParseIP(p) == nil {
+			if _, _, err := net.ParseCIDR(p); err != nil {
+				return Config{}, fmt.Errorf("TRUSTED_PROXIES: %q is not an IP address or CIDR range", p)
+			}
+		}
+	}
 	return cfg, nil
+}
+
+// validOrigin accepts only scheme://host[:port]. A wildcard is refused: with
+// credentials allowed it would let any website call the API as the user.
+func validOrigin(o string) error {
+	u, err := url.Parse(o)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Path != "" || u.RawQuery != "" || u.User != nil {
+		return fmt.Errorf("%q must look like https://app.example.com (scheme, host, optional port; no path, no *)", o)
+	}
+	return nil
+}
+
+// splitList splits a comma-separated setting, dropping blanks.
+func splitList(v string) []string {
+	var out []string
+	for _, part := range strings.Split(v, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
 }
 
 // TestDatabaseURL returns the database that integration tests may wipe, or ""

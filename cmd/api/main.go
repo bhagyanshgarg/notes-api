@@ -3,6 +3,7 @@ package main
 import (
 	"log"
 	"log/slog"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -38,7 +39,13 @@ func main() {
 	authHandler := handler.NewAuthHandler(service.NewAuthService(userRepo, repository.NewGormRefreshTokenRepository(db), cfg.JWTSecret))
 	adminHandler := handler.NewAdminHandler(service.NewUserService(userRepo))
 
-	r := handler.NewRouter(noteHandler, authHandler, adminHandler)
+	r := handler.NewRouter(noteHandler, authHandler, adminHandler, handler.Options{
+		CORSAllowedOrigins: cfg.CORSAllowedOrigins,
+		TrustedProxies:     cfg.TrustedProxies,
+		RateLimit:          100, // requests per minute per client IP, all routes
+		LoginRateLimit:     5,   // login attempts per minute per client IP
+		Window:             time.Minute,
+	})
 
 	if err := r.Run(":" + cfg.Port); err != nil {
 		log.Fatal(err)

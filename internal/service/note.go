@@ -30,10 +30,38 @@ type Actor struct {
 
 func (a Actor) IsAdmin() bool { return a.Role == RoleAdmin }
 
+// NoteSort is an allow-listed ordering for lists. The repository maps each
+// value to a fixed ORDER BY; user input never reaches SQL.
+type NoteSort string
+
+const (
+	SortNewest    NoteSort = "-created_at" // default
+	SortOldest    NoteSort = "created_at"
+	SortTitleAsc  NoteSort = "title"
+	SortTitleDesc NoteSort = "-title"
+	SortUpdated   NoteSort = "-updated_at"
+	SortStalest   NoteSort = "updated_at"
+)
+
+var allowedSorts = map[NoteSort]bool{
+	SortNewest: true, SortOldest: true, SortTitleAsc: true, SortTitleDesc: true, SortUpdated: true, SortStalest: true,
+}
+
+// ParseSort checks a ?sort= value against the allow-list; empty means newest first.
+func ParseSort(s string) (NoteSort, error) {
+	if s == "" {
+		return SortNewest, nil
+	}
+	if !allowedSorts[NoteSort(s)] {
+		return "", &InvalidError{Field: "sort", Message: "must be one of: -created_at created_at title -title -updated_at updated_at"}
+	}
+	return NoteSort(s), nil
+}
+
 // NoteRepository is what the service needs from storage.
 type NoteRepository interface {
 	Create(ctx context.Context, n model.Note) (model.Note, error)
-	List(ctx context.Context, userID uint, search string) ([]model.Note, error) // that user's notes, newest first
+	List(ctx context.Context, userID uint, search string, sort NoteSort) ([]model.Note, error) // that user's notes
 	Get(ctx context.Context, id uint) (model.Note, error)
 	Update(ctx context.Context, id uint, n model.Note) (model.Note, error)
 	Delete(ctx context.Context, id uint) error
@@ -60,9 +88,13 @@ func (s *NoteService) Create(ctx context.Context, actor Actor, title, body, prio
 	return s.repo.Create(ctx, n)
 }
 
-// List returns only the actor's own notes.
-func (s *NoteService) List(ctx context.Context, actor Actor, search string) ([]model.Note, error) {
-	return s.repo.List(ctx, actor.UserID, strings.TrimSpace(search))
+// List returns only the actor's own notes, ordered by an allow-listed sort.
+func (s *NoteService) List(ctx context.Context, actor Actor, search, sort string) ([]model.Note, error) {
+	order, err := ParseSort(sort)
+	if err != nil {
+		return nil, err
+	}
+	return s.repo.List(ctx, actor.UserID, strings.TrimSpace(search), order)
 }
 
 func (s *NoteService) Get(ctx context.Context, actor Actor, id uint) (model.Note, error) {
