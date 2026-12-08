@@ -36,9 +36,7 @@ func newRouter(t *testing.T) *gin.Engine {
 		t.Fatal(err)
 	}
 	gin.SetMode(gin.TestMode)
-	r := gin.New()
-	NewNoteHandler(service.NewNoteService(repository.NewGormNoteRepository(db))).RegisterRoutes(r)
-	return r
+	return NewRouter(NewNoteHandler(service.NewNoteService(repository.NewGormNoteRepository(db))))
 }
 
 func serve(r http.Handler, method, path, body string) *httptest.ResponseRecorder {

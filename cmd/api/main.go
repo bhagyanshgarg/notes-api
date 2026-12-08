@@ -34,8 +34,7 @@ func main() {
 	if cfg.LogLevel != "debug" {
 		gin.SetMode(gin.ReleaseMode)
 	}
-	r := gin.Default()
-	noteHandler.RegisterRoutes(r)
+	r := handler.NewRouter(noteHandler)
 
 	if err := r.Run(":" + cfg.Port); err != nil {
 		log.Fatal(err)

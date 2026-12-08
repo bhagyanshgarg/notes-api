@@ -32,9 +32,31 @@ go run ./cmd/api
 | PUT | `/api/v1/notes/:id` | Update title, body and pinned | 200 + the note |
 | DELETE | `/api/v1/notes/:id` | Delete a note | 204, no body |
 
-Errors: invalid input → 400, unknown ID → 404, anything unexpected → 500 (details are logged, never sent to the client).
+Rules: `title` is required, 2-200 characters after trimming; `body` is at most 10000 characters;
+`priority` is optional and must be `low`, `medium` (the default) or `high`.
 
-Rules: `title` is required, 2-200 characters after trimming; `body` is at most 10000 characters.
+### Errors
+
+Invalid input → 400, unknown ID or route → 404, anything unexpected (including a panic) → 500.
+Every error has the same three fields; `details` maps field names to messages and is `{}` when the error is not about one field:
+
+```json
+{
+  "error": "validation_failed",
+  "message": "invalid request",
+  "details": {
+    "title": "must be at least 2 characters",
+    "priority": "must be one of: low medium high"
+  }
+}
+```
+
+| Status | `error` | When |
+|---|---|---|
+| 400 | `validation_failed` | a field breaks a rule |
+| 400 | `bad_request` | body is not valid JSON, or the id is not a number |
+| 404 | `not_found` | unknown note or route |
+| 500 | `internal_error` | anything unexpected; details are logged, never sent |
 
 ## Try it
 

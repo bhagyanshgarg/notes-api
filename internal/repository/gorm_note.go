@@ -55,6 +55,9 @@ func (r *GormNoteRepository) Update(ctx context.Context, id uint, in model.Note)
 		return model.Note{}, mapError(err)
 	}
 	n.Title, n.Body, n.Pinned = in.Title, in.Body, in.Pinned
+	if in.Priority != "" { // an update that omits priority keeps the current one
+		n.Priority = in.Priority
+	}
 	if err := r.db.WithContext(ctx).Save(&n).Error; err != nil {
 		return model.Note{}, err
 	}
