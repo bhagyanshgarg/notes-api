@@ -1,0 +1,70 @@
+// Package service holds the business rules for notes.
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/bhagyanshgarg/notes-api/internal/model"
+)
+
+var (
+	ErrNotFound    = errors.New("note not found")
+	ErrInvalidNote = errors.New("invalid note")
+)
+
+// NoteRepository is what the service needs from storage.
+type NoteRepository interface {
+	Create(ctx context.Context, n model.Note) (model.Note, error)
+	List(ctx context.Context, search string) ([]model.Note, error) // newest first
+	Get(ctx context.Context, id uint) (model.Note, error)
+	Update(ctx context.Context, id uint, n model.Note) (model.Note, error)
+	Delete(ctx context.Context, id uint) error
+}
+
+type NoteService struct {
+	repo NoteRepository
+}
+
+func NewNoteService(repo NoteRepository) *NoteService {
+	return &NoteService{repo: repo}
+}
+
+func (s *NoteService) Create(ctx context.Context, title, body string, pinned bool) (model.Note, error) {
+	n, err := build(title, body, pinned)
+	if err != nil {
+		return model.Note{}, err
+	}
+	return s.repo.Create(ctx, n)
+}
+
+func (s *NoteService) List(ctx context.Context, search string) ([]model.Note, error) {
+	return s.repo.List(ctx, strings.TrimSpace(search))
+}
+
+func (s *NoteService) Get(ctx context.Context, id uint) (model.Note, error) {
+	return s.repo.Get(ctx, id)
+}
+
+func (s *NoteService) Update(ctx context.Context, id uint, title, body string, pinned bool) (model.Note, error) {
+	n, err := build(title, body, pinned)
+	if err != nil {
+		return model.Note{}, err
+	}
+	return s.repo.Update(ctx, id, n)
+}
+
+func (s *NoteService) Delete(ctx context.Context, id uint) error {
+	return s.repo.Delete(ctx, id)
+}
+
+// build applies the note rules: the title is trimmed and must have at least 2 characters.
+func build(title, body string, pinned bool) (model.Note, error) {
+	title = strings.TrimSpace(title)
+	if len([]rune(title)) < 2 {
+		return model.Note{}, fmt.Errorf("%w: title must have at least 2 characters", ErrInvalidNote)
+	}
+	return model.Note{Title: title, Body: body, Pinned: pinned}, nil
+}
