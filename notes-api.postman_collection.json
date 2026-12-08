@@ -52,14 +52,15 @@
       }
     },
     {
-      "name": "Create note - title too short (400)",
+      "name": "Create note - invalid input (400)",
       "event": [
         {
           "listen": "test",
           "script": {
             "type": "text/javascript",
             "exec": [
-              "pm.test(\"status is 400\", function () { pm.response.to.have.status(400); });"
+              "pm.test(\"status is 400\", function () { pm.response.to.have.status(400); });",
+              "pm.test(\"standard error format\", function () { const e = pm.response.json(); pm.expect(e.error).to.eql(\"validation_failed\"); pm.expect(e.details).to.have.property(\"title\"); pm.expect(e.details).to.have.property(\"priority\"); });"
             ]
           }
         }
@@ -85,7 +86,7 @@
         },
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"title\": \"x\"\n}",
+          "raw": "{\n  \"title\": \"x\",\n  \"priority\": \"urgent\"\n}",
           "options": {
             "raw": {
               "language": "json"

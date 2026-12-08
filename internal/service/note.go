@@ -10,6 +10,8 @@ import (
 	"github.com/bhagyanshgarg/notes-api/internal/model"
 )
 
+const DefaultPriority = "medium"
+
 var (
 	ErrNotFound    = errors.New("note not found")
 	ErrInvalidNote = errors.New("invalid note")
@@ -32,10 +34,14 @@ func NewNoteService(repo NoteRepository) *NoteService {
 	return &NoteService{repo: repo}
 }
 
-func (s *NoteService) Create(ctx context.Context, title, body string, pinned bool) (model.Note, error) {
-	n, err := build(title, body, pinned)
+// Create stores a note; a missing priority defaults to "medium".
+func (s *NoteService) Create(ctx context.Context, title, body, priority string, pinned bool) (model.Note, error) {
+	n, err := build(title, body, priority, pinned)
 	if err != nil {
 		return model.Note{}, err
+	}
+	if n.Priority == "" {
+		n.Priority = DefaultPriority
 	}
 	return s.repo.Create(ctx, n)
 }
@@ -48,8 +54,8 @@ func (s *NoteService) Get(ctx context.Context, id uint) (model.Note, error) {
 	return s.repo.Get(ctx, id)
 }
 
-func (s *NoteService) Update(ctx context.Context, id uint, title, body string, pinned bool) (model.Note, error) {
-	n, err := build(title, body, pinned)
+func (s *NoteService) Update(ctx context.Context, id uint, title, body, priority string, pinned bool) (model.Note, error) {
+	n, err := build(title, body, priority, pinned)
 	if err != nil {
 		return model.Note{}, err
 	}
@@ -60,11 +66,20 @@ func (s *NoteService) Delete(ctx context.Context, id uint) error {
 	return s.repo.Delete(ctx, id)
 }
 
+// InvalidError says which field broke a rule. It matches ErrInvalidNote with errors.Is.
+type InvalidError struct {
+	Field   string
+	Message string
+}
+
+func (e *InvalidError) Error() string { return fmt.Sprintf("%s %s", e.Field, e.Message) }
+func (e *InvalidError) Unwrap() error { return ErrInvalidNote }
+
 // build applies the note rules: the title is trimmed and must have at least 2 characters.
-func build(title, body string, pinned bool) (model.Note, error) {
+func build(title, body, priority string, pinned bool) (model.Note, error) {
 	title = strings.TrimSpace(title)
 	if len([]rune(title)) < 2 {
-		return model.Note{}, fmt.Errorf("%w: title must have at least 2 characters", ErrInvalidNote)
+		return model.Note{}, &InvalidError{Field: "title", Message: "must have at least 2 characters"}
 	}
-	return model.Note{Title: title, Body: body, Pinned: pinned}, nil
+	return model.Note{Title: title, Body: body, Pinned: pinned, Priority: priority}, nil
 }

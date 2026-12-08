@@ -8,6 +8,7 @@ type Note struct {
 	Title     string    `gorm:"size:200;not null" json:"title"`
 	Body      string    `gorm:"type:text" json:"body"`
 	Pinned    bool      `json:"pinned"`
+	Priority  string    `gorm:"size:10;not null;default:medium" json:"priority"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
