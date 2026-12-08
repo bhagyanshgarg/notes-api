@@ -31,8 +31,8 @@ func NewNoteHandler(svc *service.NoteService) *NoteHandler {
 }
 
 // NewRouter builds the engine: logger, panic recovery, the single error
-// handler, and the /api/v1/notes routes.
-func NewRouter(h *NoteHandler) *gin.Engine {
+// handler, and the /api/v1 notes and auth routes.
+func NewRouter(h *NoteHandler, auth *AuthHandler) *gin.Engine {
 	response.UseJSONFieldNames()
 	r := gin.New()
 	r.Use(gin.Logger(), Recovery(), ErrorHandler())
@@ -44,6 +44,7 @@ func NewRouter(h *NoteHandler) *gin.Engine {
 	v1.GET("/notes/:id", h.get)
 	v1.PUT("/notes/:id", h.update)
 	v1.DELETE("/notes/:id", h.delete)
+	auth.register(v1)
 	return r
 }
 

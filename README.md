@@ -2,7 +2,7 @@
 
 A REST API for personal notes: Gin, GORM, PostgreSQL, handler → service → repository.
 
-> **No login yet.** Anyone who can reach the API can read and change every note. Authentication comes in a later version.
+> **Notes are not protected yet.** You can register and log in, but the notes endpoints do not check the token yet; that comes in a later version.
 
 ## Run it (about five minutes)
 
@@ -32,7 +32,17 @@ go run ./cmd/api
 | PUT | `/api/v1/notes/:id` | Update title, body and pinned | 200 + the note |
 | DELETE | `/api/v1/notes/:id` | Delete a note | 204, no body |
 
-Rules: `title` is required, 2-200 characters after trimming; `body` is at most 10000 characters;
+### Accounts
+
+| Method | Path | Does | Success |
+|---|---|---|---|
+| POST | `/api/v1/auth/register` | `{"email","password"}`; password 8-72 characters, stored as a bcrypt (cost 12) hash | 201 + the user (never the hash) |
+| POST | `/api/v1/auth/login` | Same body | 200 + `{"token", "token_type":"Bearer", "expires_in":900}` |
+
+A duplicate email returns 409 `CONFLICT`; a wrong password or unknown email returns the same 401 `UNAUTHORIZED`.
+The token is a JWT (HS256, signed with `JWT_SECRET`) with the claims `sub` (user ID), `role`, `iat` and `exp` (15 minutes).
+
+Rules for notes: `title` is required, 2-200 characters after trimming; `body` is at most 10000 characters;
 `priority` is optional and must be `low`, `medium` (the default) or `high`.
 
 ### Errors
@@ -54,7 +64,9 @@ Every error has `code` and `message`; validation errors add `details`, a map of 
 | Status | `code` | When |
 |---|---|---|
 | 400 | `VALIDATION_FAILED` | a field breaks a rule, the body is not valid JSON, or the id is not a number |
+| 401 | `UNAUTHORIZED` | wrong email or password |
 | 404 | `NOT_FOUND` | unknown note or route |
+| 409 | `CONFLICT` | email already registered |
 | 500 | `INTERNAL` | anything unexpected (including a panic); details are logged, never sent |
 
 ## Try it
@@ -78,6 +90,7 @@ Read from environment variables; in development from `.env` (git-ignored). Real 
 |---|---|---|---|
 | `PORT` | no | `8080` | 1-65535 |
 | `DATABASE_URL` | yes | | PostgreSQL DSN; the app stops at startup without it |
+| `JWT_SECRET` | yes | | at least 32 characters; `openssl rand -hex 24` makes one |
 | `LOG_LEVEL` | no | `info` | debug, info, warn or error |
 | `TEST_DATABASE_URL` | no | | a database the tests may wipe; database tests are skipped without it |
 
@@ -94,7 +107,7 @@ go test -race ./...   # database tests empty the notes table of TEST_DATABASE_UR
 ```
 cmd/api/             startup and wiring
 internal/config/     settings from the environment
-internal/model/      the Note type
+internal/model/      the Note and User types
 internal/handler/    HTTP: bind, validate, map errors to status codes
 internal/service/    business rules and the NoteRepository interface
 internal/repository/ GORM storage (WithContext on every call)

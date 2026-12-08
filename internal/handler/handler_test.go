@@ -32,11 +32,13 @@ func newRouter(t *testing.T) *gin.Engine {
 	if err := database.Migrate(db); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Exec("TRUNCATE notes RESTART IDENTITY").Error; err != nil {
+	if err := db.Exec("TRUNCATE notes, users RESTART IDENTITY").Error; err != nil {
 		t.Fatal(err)
 	}
 	gin.SetMode(gin.TestMode)
-	return NewRouter(NewNoteHandler(service.NewNoteService(repository.NewGormNoteRepository(db))))
+	return NewRouter(
+		NewNoteHandler(service.NewNoteService(repository.NewGormNoteRepository(db))),
+		NewAuthHandler(service.NewAuthService(repository.NewGormUserRepository(db), "0123456789abcdef0123456789abcdef")))
 }
 
 func serve(r http.Handler, method, path, body string) *httptest.ResponseRecorder {
@@ -139,5 +141,36 @@ func TestSearchIsSafe(t *testing.T) {
 	}
 	if got := titles(t, serve(r, "GET", "/api/v1/notes", "")); len(got) != 1 {
 		t.Errorf("table damaged: %v", got)
+	}
+}
+
+func TestRegisterAndLoginOverHTTP(t *testing.T) {
+	r := newRouter(t)
+	steps := []struct {
+		path, body string
+		code       int
+	}{
+		{"/api/v1/auth/register", `{"email":"ana@example.com","password":"password1"}`, 201},
+		{"/api/v1/auth/register", `{"email":"Ana@Example.com","password":"password1"}`, 409},
+		{"/api/v1/auth/register", `{"email":"bad","password":"password1"}`, 400},
+		{"/api/v1/auth/register", `{"email":"bob@example.com","password":"short"}`, 400},
+		{"/api/v1/auth/login", `{"email":"ana@example.com","password":"password1"}`, 200},
+		{"/api/v1/auth/login", `{"email":"ana@example.com","password":"wrong-password"}`, 401},
+		{"/api/v1/auth/login", `{"email":"nobody@example.com","password":"password1"}`, 401},
+	}
+	for _, s := range steps {
+		if rec := serve(r, "POST", s.path, s.body); rec.Code != s.code {
+			t.Errorf("POST %s %s = %d, want %d (%s)", s.path, s.body, rec.Code, s.code, rec.Body.String())
+		}
+	}
+
+	rec := serve(r, "POST", "/api/v1/auth/register", `{"email":"carl@example.com","password":"password1"}`)
+	if strings.Contains(rec.Body.String(), "password") || strings.Contains(rec.Body.String(), "$2a$") {
+		t.Errorf("response leaks the password or hash: %s", rec.Body.String())
+	}
+	var er struct{ Code string }
+	rec = serve(r, "POST", "/api/v1/auth/login", `{"email":"ana@example.com","password":"nope-nope"}`)
+	if json.Unmarshal(rec.Body.Bytes(), &er); er.Code != "UNAUTHORIZED" {
+		t.Errorf("login failure body = %s", rec.Body.String())
 	}
 }

@@ -34,7 +34,9 @@ func main() {
 	if cfg.LogLevel != "debug" {
 		gin.SetMode(gin.ReleaseMode)
 	}
-	r := handler.NewRouter(noteHandler)
+	authHandler := handler.NewAuthHandler(service.NewAuthService(repository.NewGormUserRepository(db), cfg.JWTSecret))
+
+	r := handler.NewRouter(noteHandler, authHandler)
 
 	if err := r.Run(":" + cfg.Port); err != nil {
 		log.Fatal(err)

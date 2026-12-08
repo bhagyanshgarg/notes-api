@@ -13,8 +13,8 @@ import (
 const DefaultPriority = "medium"
 
 var (
-	ErrNotFound    = errors.New("note not found")
-	ErrInvalidNote = errors.New("invalid note")
+	ErrNotFound     = errors.New("note not found")
+	ErrInvalidInput = errors.New("invalid input")
 )
 
 // NoteRepository is what the service needs from storage.
@@ -66,14 +66,14 @@ func (s *NoteService) Delete(ctx context.Context, id uint) error {
 	return s.repo.Delete(ctx, id)
 }
 
-// InvalidError says which field broke a rule. It matches ErrInvalidNote with errors.Is.
+// InvalidError says which field broke a rule. It matches ErrInvalidInput with errors.Is.
 type InvalidError struct {
 	Field   string
 	Message string
 }
 
 func (e *InvalidError) Error() string { return fmt.Sprintf("%s %s", e.Field, e.Message) }
-func (e *InvalidError) Unwrap() error { return ErrInvalidNote }
+func (e *InvalidError) Unwrap() error { return ErrInvalidInput }
 
 // build applies the note rules: the title is trimmed and must have at least 2 characters.
 func build(title, body, priority string, pinned bool) (model.Note, error) {

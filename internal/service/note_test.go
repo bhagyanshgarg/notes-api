@@ -37,7 +37,7 @@ func TestCreateRules(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := &fakeRepo{}
 			_, err := NewNoteService(repo).Create(context.Background(), tc.title, "", "", false)
-			if tc.wantErr != errors.Is(err, ErrInvalidNote) {
+			if tc.wantErr != errors.Is(err, ErrInvalidInput) {
 				t.Errorf("err = %v, wantErr = %v", err, tc.wantErr)
 			}
 			if tc.wantErr && repo.created != 0 {
@@ -48,7 +48,7 @@ func TestCreateRules(t *testing.T) {
 }
 
 func TestUpdateValidates(t *testing.T) {
-	if _, err := NewNoteService(&fakeRepo{}).Update(context.Background(), 1, "x", "", "", false); !errors.Is(err, ErrInvalidNote) {
+	if _, err := NewNoteService(&fakeRepo{}).Update(context.Background(), 1, "x", "", "", false); !errors.Is(err, ErrInvalidInput) {
 		t.Errorf("err = %v", err)
 	}
 }

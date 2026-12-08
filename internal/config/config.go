@@ -17,11 +17,13 @@ import (
 const (
 	defaultPort     = "8080"
 	defaultLogLevel = "info"
+	minSecretLength = 32
 )
 
 type Config struct {
 	Port        string
 	DatabaseURL string
+	JWTSecret   string
 	LogLevel    string
 }
 
@@ -34,11 +36,18 @@ func Load() (Config, error) {
 	cfg := Config{
 		Port:        getenv("PORT", defaultPort),
 		DatabaseURL: os.Getenv("DATABASE_URL"),
+		JWTSecret:   os.Getenv("JWT_SECRET"),
 		LogLevel:    strings.ToLower(getenv("LOG_LEVEL", defaultLogLevel)),
 	}
 
 	if cfg.DatabaseURL == "" {
 		return Config{}, errors.New("DATABASE_URL is required")
+	}
+	if cfg.JWTSecret == "" {
+		return Config{}, errors.New("JWT_SECRET is required")
+	}
+	if len(cfg.JWTSecret) < minSecretLength {
+		return Config{}, fmt.Errorf("JWT_SECRET is too weak: use at least %d characters", minSecretLength)
 	}
 	if n, err := strconv.Atoi(cfg.Port); err != nil || n < 1 || n > 65535 {
 		return Config{}, fmt.Errorf("PORT must be a number from 1 to 65535, got %q", cfg.Port)
