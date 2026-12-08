@@ -52,6 +52,12 @@ func toResponse(c *gin.Context, err error) (int, response.ErrorResponse) {
 		return http.StatusConflict, response.ErrorResponse{Code: response.CodeConflict, Message: "Email is already registered"}
 	case errors.Is(err, service.ErrInvalidCredentials):
 		return http.StatusUnauthorized, response.ErrorResponse{Code: response.CodeUnauthorized, Message: "Invalid email or password"}
+	case errors.Is(err, service.ErrForbidden):
+		return http.StatusForbidden, response.ErrorResponse{Code: response.CodeForbidden, Message: "You do not have access to this resource"}
+	case errors.Is(err, service.ErrInvalidRefreshToken):
+		return http.StatusUnauthorized, response.ErrorResponse{Code: response.CodeUnauthorized, Message: "Invalid or expired refresh token"}
+	case errors.Is(err, service.ErrInvalidToken):
+		return http.StatusUnauthorized, response.ErrorResponse{Code: response.CodeUnauthorized, Message: "Invalid token"}
 	case errors.Is(err, service.ErrNotFound):
 		return http.StatusNotFound, response.ErrorResponse{Code: response.CodeNotFound, Message: "Resource not found"}
 	case errors.As(err, &invalid):

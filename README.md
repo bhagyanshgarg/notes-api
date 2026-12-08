@@ -2,7 +2,7 @@
 
 A REST API for personal notes: Gin, GORM, PostgreSQL, handler → service → repository.
 
-> **Notes are not protected yet.** You can register and log in, but the notes endpoints do not check the token yet; that comes in a later version.
+> Every notes route needs a login: send `Authorization: Bearer <access token>`. Each user sees and changes only their own notes.
 
 ## Run it (about five minutes)
 
@@ -32,15 +32,33 @@ go run ./cmd/api
 | PUT | `/api/v1/notes/:id` | Update title, body and pinned | 200 + the note |
 | DELETE | `/api/v1/notes/:id` | Delete a note | 204, no body |
 
-### Accounts
+### Accounts and tokens
 
-| Method | Path | Does | Success |
+| Method | Path | Token? | Does |
 |---|---|---|---|
-| POST | `/api/v1/auth/register` | `{"email","password"}`; password 8-72 characters, stored as a bcrypt (cost 12) hash | 201 + the user (never the hash) |
-| POST | `/api/v1/auth/login` | Same body | 200 + `{"token", "token_type":"Bearer", "expires_in":900}` |
+| POST | `/api/v1/auth/register` | no | `{"email","password"}`; password 8-72 characters, stored as a bcrypt (cost 12) hash. 201 + the user, 409 if the email exists |
+| POST | `/api/v1/auth/login` | no | Same body. 200 + `{"token", "refresh_token", "token_type":"Bearer", "expires_in":900}`; 401 for a wrong email or password |
+| POST | `/api/v1/auth/refresh` | no | `{"refresh_token"}` → a new pair; the old refresh token stops working (single use). 401 if unknown, used or expired |
+| POST | `/api/v1/auth/logout` | no | `{"refresh_token"}` → 204; that token stops working |
+| GET | `/api/v1/auth/me` | yes | The logged-in user |
 
-A duplicate email returns 409 `CONFLICT`; a wrong password or unknown email returns the same 401 `UNAUTHORIZED`.
-The token is a JWT (HS256, signed with `JWT_SECRET`) with the claims `sub` (user ID), `role`, `iat` and `exp` (15 minutes).
+The access token is a JWT (HS256, signed with `JWT_SECRET`) with the claims `sub` (user ID), `role`, `iat` and `exp` (15 minutes).
+The refresh token is random, valid for 7 days, and only its SHA-256 hash is stored.
+A missing, malformed, expired or wrongly signed access token gets 401.
+
+### Roles
+
+Notes belong to the user who created them. Another user's note gives **403** on read, edit and delete, and never appears in lists.
+Everyone registers as `user`. To make an admin, change the role in the database, then log in again (or refresh) so the token carries it:
+
+```bash
+docker exec notes-pg psql -U notes -c "UPDATE users SET role = 'admin' WHERE email = 'you@example.com'"
+```
+
+| Method | Path | Who |
+|---|---|---|
+| GET | `/api/v1/admin/users` | admins only (others get 403) |
+| DELETE | `/api/v1/notes/:id` | the owner, or any admin |
 
 Rules for notes: `title` is required, 2-200 characters after trimming; `body` is at most 10000 characters;
 `priority` is optional and must be `low`, `medium` (the default) or `high`.
@@ -64,7 +82,8 @@ Every error has `code` and `message`; validation errors add `details`, a map of 
 | Status | `code` | When |
 |---|---|---|
 | 400 | `VALIDATION_FAILED` | a field breaks a rule, the body is not valid JSON, or the id is not a number |
-| 401 | `UNAUTHORIZED` | wrong email or password |
+| 401 | `UNAUTHORIZED` | wrong email or password, or a missing, bad or expired token |
+| 403 | `FORBIDDEN` | someone else's note, or an admin-only route |
 | 404 | `NOT_FOUND` | unknown note or route |
 | 409 | `CONFLICT` | email already registered |
 | 500 | `INTERNAL` | anything unexpected (including a panic); details are logged, never sent |
@@ -72,15 +91,21 @@ Every error has `code` and `message`; validation errors add `details`, a map of 
 ## Try it
 
 ```bash
-curl -s -X POST localhost:8080/api/v1/notes -H "Content-Type: application/json" \
+curl -s -X POST localhost:8080/api/v1/auth/register -H "Content-Type: application/json" \
+  -d '{"email":"me@example.com","password":"password123"}'
+TOKEN=$(curl -s -X POST localhost:8080/api/v1/auth/login -H "Content-Type: application/json" \
+  -d '{"email":"me@example.com","password":"password123"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['token'])")
+AUTH="Authorization: Bearer $TOKEN"
+
+curl -s -X POST localhost:8080/api/v1/notes -H "$AUTH" -H "Content-Type: application/json" \
   -d '{"title":"Go project","body":"Finish the notes API"}'
-curl -s "localhost:8080/api/v1/notes?search=go"
-curl -s -X PUT localhost:8080/api/v1/notes/1 -H "Content-Type: application/json" \
+curl -s -H "$AUTH" "localhost:8080/api/v1/notes?search=go"
+curl -s -X PUT localhost:8080/api/v1/notes/1 -H "$AUTH" -H "Content-Type: application/json" \
   -d '{"title":"Go project","body":"Done!","pinned":true}'
-curl -s -o /dev/null -w "%{http_code}\n" -X DELETE localhost:8080/api/v1/notes/1
+curl -s -o /dev/null -w "%{http_code}\n" -X DELETE -H "$AUTH" localhost:8080/api/v1/notes/1
 ```
 
-Or import [notes-api.postman_collection.json](notes-api.postman_collection.json) into Postman and run the collection; each request checks its status code. Set the `baseUrl` variable if you change `PORT`.
+Or import [notes-api.postman_collection.json](notes-api.postman_collection.json) into Postman and run the collection top to bottom; the login request stores the tokens and each request checks its status code. Set the `baseUrl` variable if you change `PORT`.
 
 ## Configuration
 
@@ -107,7 +132,7 @@ go test -race ./...   # database tests empty the notes table of TEST_DATABASE_UR
 ```
 cmd/api/             startup and wiring
 internal/config/     settings from the environment
-internal/model/      the Note and User types
+internal/model/      the Note, User and RefreshToken types
 internal/handler/    HTTP: bind, validate, map errors to status codes
 internal/service/    business rules and the NoteRepository interface
 internal/repository/ GORM storage (WithContext on every call)

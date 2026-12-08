@@ -19,6 +19,7 @@ const (
 	CodeNotFound         = "NOT_FOUND"
 	CodeUnauthorized     = "UNAUTHORIZED"
 	CodeConflict         = "CONFLICT"
+	CodeForbidden        = "FORBIDDEN"
 	CodeInternal         = "INTERNAL"
 )
 
@@ -39,6 +40,14 @@ type AppError struct {
 }
 
 func (e *AppError) Error() string { return e.Message }
+
+func Unauthorized(message string) *AppError {
+	return &AppError{Status: http.StatusUnauthorized, Code: CodeUnauthorized, Message: message}
+}
+
+func Forbidden(message string) *AppError {
+	return &AppError{Status: http.StatusForbidden, Code: CodeForbidden, Message: message}
+}
 
 func NotFound(message string) *AppError {
 	return &AppError{Status: http.StatusNotFound, Code: CodeNotFound, Message: message}

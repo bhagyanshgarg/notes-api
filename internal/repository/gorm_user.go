@@ -36,3 +36,17 @@ func (r *GormUserRepository) FindByEmail(ctx context.Context, email string) (mod
 	err := r.db.WithContext(ctx).Where("email = ?", email).First(&u).Error
 	return u, mapError(err)
 }
+
+func (r *GormUserRepository) FindByID(ctx context.Context, id uint) (model.User, error) {
+	var u model.User
+	err := r.db.WithContext(ctx).First(&u, id).Error
+	return u, mapError(err)
+}
+
+func (r *GormUserRepository) List(ctx context.Context) ([]model.User, error) {
+	users := []model.User{}
+	if err := r.db.WithContext(ctx).Order("id").Find(&users).Error; err != nil {
+		return nil, err
+	}
+	return users, nil
+}

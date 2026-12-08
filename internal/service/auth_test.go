@@ -46,8 +46,70 @@ func (m *memUsers) FindByEmail(_ context.Context, email string) (model.User, err
 	return model.User{}, ErrNotFound
 }
 
+func (m *memUsers) FindByID(_ context.Context, id uint) (model.User, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, u := range m.users {
+		if u.ID == id {
+			return u, nil
+		}
+	}
+	return model.User{}, ErrNotFound
+}
+
+func (m *memUsers) List(context.Context) ([]model.User, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []model.User{}
+	for _, u := range m.users {
+		out = append(out, u)
+	}
+	return out, nil
+}
+
+func (m *memUsers) setRole(email, role string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	u := m.users[email]
+	u.Role = role
+	m.users[email] = u
+}
+
+// memRefresh is an in-memory RefreshTokenRepository keyed by hash.
+type memRefresh struct {
+	mu     sync.Mutex
+	tokens map[string]model.RefreshToken
+}
+
+func newMemRefresh() *memRefresh { return &memRefresh{tokens: map[string]model.RefreshToken{}} }
+
+func (m *memRefresh) Create(_ context.Context, t model.RefreshToken) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.tokens[t.TokenHash] = t
+	return nil
+}
+
+func (m *memRefresh) Consume(_ context.Context, hash string) (model.RefreshToken, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, ok := m.tokens[hash]
+	if !ok {
+		return model.RefreshToken{}, ErrNotFound
+	}
+	delete(m.tokens, hash)
+	return t, nil
+}
+
+func (m *memRefresh) Delete(_ context.Context, hash string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.tokens, hash)
+	return nil
+}
+
 func newAuth(repo UserRepository) *AuthService {
-	s := NewAuthService(repo, testSecret)
+	s := NewAuthService(repo, newMemRefresh(), testSecret)
 	s.cost = bcrypt.MinCost // fast hashing for tests; production uses BcryptCost (12)
 	return s
 }
@@ -103,7 +165,7 @@ func TestRegister(t *testing.T) {
 }
 
 func TestProductionCostIs12(t *testing.T) {
-	svc := NewAuthService(newMemUsers(), testSecret)
+	svc := NewAuthService(newMemUsers(), newMemRefresh(), testSecret)
 	u, err := svc.Register(context.Background(), "ana@example.com", "password1")
 	if err != nil {
 		t.Fatal(err)
@@ -132,16 +194,17 @@ func TestLogin(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			token, err := svc.Login(context.Background(), tc.email, tc.password)
+			pair, err := svc.Login(context.Background(), tc.email, tc.password)
 			if !errors.Is(err, tc.wantErr) {
 				t.Fatalf("err = %v, want %v", err, tc.wantErr)
 			}
 			if tc.wantErr != nil {
-				if token != "" {
+				if pair.AccessToken != "" || pair.RefreshToken != "" {
 					t.Error("failed login returned a token")
 				}
 				return
 			}
+			token := pair.AccessToken
 			parsed, err := jwt.Parse(token, func(*jwt.Token) (any, error) { return []byte(testSecret), nil },
 				jwt.WithValidMethods([]string{"HS256"}))
 			if err != nil || !parsed.Valid {
@@ -160,12 +223,146 @@ func TestLogin(t *testing.T) {
 	}
 }
 
-func TestExpiredTokenIsRejected(t *testing.T) {
-	svc := newAuth(newMemUsers())
-	svc.now = func() time.Time { return time.Now().Add(-time.Hour) }
-	svc.Register(context.Background(), "ana@example.com", "password1")
-	token, _ := svc.Login(context.Background(), "ana@example.com", "password1")
-	if _, err := jwt.Parse(token, func(*jwt.Token) (any, error) { return []byte(testSecret), nil }); !errors.Is(err, jwt.ErrTokenExpired) {
-		t.Errorf("err = %v, want expired", err)
+func registered(t *testing.T) (*AuthService, *memUsers, *memRefresh) {
+	t.Helper()
+	users, refresh := newMemUsers(), newMemRefresh()
+	svc := NewAuthService(users, refresh, testSecret)
+	svc.cost = bcrypt.MinCost
+	if _, err := svc.Register(context.Background(), "ana@example.com", "password1"); err != nil {
+		t.Fatal(err)
+	}
+	return svc, users, refresh
+}
+
+func TestParseToken(t *testing.T) {
+	svc, _, _ := registered(t)
+	ctx := context.Background()
+	pair, _ := svc.Login(ctx, "ana@example.com", "password1")
+
+	expired := newAuth(newMemUsers())
+	expired.now = func() time.Time { return time.Now().Add(-time.Hour) }
+	expired.users.Create(ctx, model.User{Email: "ana@example.com", PasswordHash: "x", Role: "user"})
+	expiredPair, _ := expired.issue(ctx, model.User{ID: 1, Role: "user"})
+
+	other := NewAuthService(newMemUsers(), newMemRefresh(), "another-secret-another-secret-0000")
+	otherPair, _ := other.issue(ctx, model.User{ID: 1, Role: "user"})
+
+	none, _ := jwt.NewWithClaims(jwt.SigningMethodNone, jwt.MapClaims{"sub": "1", "role": "admin", "exp": time.Now().Add(time.Hour).Unix()}).SignedString(jwt.UnsafeAllowNoneSignatureType)
+	hs512, _ := jwt.NewWithClaims(jwt.SigningMethodHS512, jwt.MapClaims{"sub": "1", "role": "admin", "exp": time.Now().Add(time.Hour).Unix()}).SignedString([]byte(testSecret))
+	noExp, _ := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"sub": "1", "role": "admin"}).SignedString([]byte(testSecret))
+	badSub, _ := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"sub": "abc", "exp": time.Now().Add(time.Hour).Unix()}).SignedString([]byte(testSecret))
+
+	tests := []struct {
+		name    string
+		token   string
+		want    Claims
+		wantErr error
+	}{
+		{"valid", pair.AccessToken, Claims{UserID: 1, Role: "user"}, nil},
+		{"expired", expiredPair.AccessToken, Claims{}, ErrTokenExpired},
+		{"signed with another secret", otherPair.AccessToken, Claims{}, ErrInvalidToken},
+		{"alg none", none, Claims{}, ErrInvalidToken},
+		{"other HMAC algorithm", hs512, Claims{}, ErrInvalidToken},
+		{"no exp claim", noExp, Claims{}, ErrInvalidToken},
+		{"non-numeric subject", badSub, Claims{}, ErrInvalidToken},
+		{"garbage", "not.a.jwt", Claims{}, ErrInvalidToken},
+		{"empty", "", Claims{}, ErrInvalidToken},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := svc.ParseToken(tc.token)
+			if !errors.Is(err, tc.wantErr) || got != tc.want {
+				t.Errorf("got %+v, %v; want %+v, %v", got, err, tc.want, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestRefreshRotatesAndOldTokenStopsWorking(t *testing.T) {
+	svc, _, refresh := registered(t)
+	ctx := context.Background()
+	first, _ := svc.Login(ctx, "ana@example.com", "password1")
+
+	second, err := svc.Refresh(ctx, first.RefreshToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.RefreshToken == first.RefreshToken || second.AccessToken == "" {
+		t.Error("refresh must issue a new pair")
+	}
+	if _, err := svc.Refresh(ctx, first.RefreshToken); !errors.Is(err, ErrInvalidRefreshToken) {
+		t.Errorf("reusing the old refresh token: err = %v", err)
+	}
+	if _, err := svc.Refresh(ctx, second.RefreshToken); err != nil {
+		t.Errorf("the new refresh token should work once: %v", err)
+	}
+	if len(refresh.tokens) != 1 { // only the newest pair's token remains
+		t.Errorf("%d refresh tokens stored, want 1", len(refresh.tokens))
+	}
+}
+
+func TestRefreshTokensAreStoredHashed(t *testing.T) {
+	svc, _, refresh := registered(t)
+	pair, _ := svc.Login(context.Background(), "ana@example.com", "password1")
+	if _, plain := refresh.tokens[pair.RefreshToken]; plain {
+		t.Fatal("the raw refresh token is stored")
+	}
+	if _, ok := refresh.tokens[hashToken(pair.RefreshToken)]; !ok {
+		t.Error("the SHA-256 hash is not stored")
+	}
+}
+
+func TestLogoutInvalidatesRefreshToken(t *testing.T) {
+	svc, _, _ := registered(t)
+	ctx := context.Background()
+	pair, _ := svc.Login(ctx, "ana@example.com", "password1")
+
+	if err := svc.Logout(ctx, pair.RefreshToken); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Refresh(ctx, pair.RefreshToken); !errors.Is(err, ErrInvalidRefreshToken) {
+		t.Errorf("after logout: err = %v", err)
+	}
+	if err := svc.Logout(ctx, "never-issued"); err != nil {
+		t.Errorf("logging out an unknown token should not fail: %v", err)
+	}
+}
+
+func TestRefreshRejectsExpiredAndUnknownTokens(t *testing.T) {
+	svc, _, _ := registered(t)
+	ctx := context.Background()
+	pair, _ := svc.Login(ctx, "ana@example.com", "password1")
+
+	if _, err := svc.Refresh(ctx, "never-issued"); !errors.Is(err, ErrInvalidRefreshToken) {
+		t.Errorf("unknown: %v", err)
+	}
+	svc.now = func() time.Time { return time.Now().Add(RefreshTokenTTL + time.Minute) }
+	if _, err := svc.Refresh(ctx, pair.RefreshToken); !errors.Is(err, ErrInvalidRefreshToken) {
+		t.Errorf("expired: %v", err)
+	}
+}
+
+func TestRefreshPicksUpRoleChange(t *testing.T) {
+	svc, users, _ := registered(t)
+	ctx := context.Background()
+	pair, _ := svc.Login(ctx, "ana@example.com", "password1")
+
+	users.setRole("ana@example.com", RoleAdmin)
+	next, err := svc.Refresh(ctx, pair.RefreshToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claims, _ := svc.ParseToken(next.AccessToken); claims.Role != RoleAdmin {
+		t.Errorf("role = %q, want admin", claims.Role)
+	}
+}
+
+func TestMe(t *testing.T) {
+	svc, _, _ := registered(t)
+	if u, err := svc.Me(context.Background(), 1); err != nil || u.Email != "ana@example.com" {
+		t.Errorf("got %+v, %v", u, err)
+	}
+	if _, err := svc.Me(context.Background(), 99); !errors.Is(err, ErrInvalidToken) {
+		t.Errorf("deleted user: %v", err)
 	}
 }

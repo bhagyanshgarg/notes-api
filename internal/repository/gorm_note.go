@@ -28,11 +28,11 @@ func (r *GormNoteRepository) Create(ctx context.Context, n model.Note) (model.No
 	return n, nil
 }
 
-// List returns notes newest first. The search text is passed as a query
+// List returns one user's notes newest first. The search text is passed as a query
 // parameter, never joined into the SQL, so it cannot inject SQL; LIKE
 // wildcards typed by the user are escaped so they match literally.
-func (r *GormNoteRepository) List(ctx context.Context, search string) ([]model.Note, error) {
-	q := r.db.WithContext(ctx).Order("created_at DESC").Order("id DESC")
+func (r *GormNoteRepository) List(ctx context.Context, userID uint, search string) ([]model.Note, error) {
+	q := r.db.WithContext(ctx).Where("user_id = ?", userID).Order("created_at DESC").Order("id DESC")
 	if search != "" {
 		q = q.Where("title ILIKE ?", "%"+escapeLike(search)+"%")
 	}

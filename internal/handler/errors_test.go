@@ -21,7 +21,7 @@ import (
 type stubRepo struct{ err error }
 
 func (s stubRepo) Create(_ context.Context, n model.Note) (model.Note, error) { return n, s.err }
-func (s stubRepo) List(context.Context, string) ([]model.Note, error)         { return nil, s.err }
+func (s stubRepo) List(context.Context, uint, string) ([]model.Note, error)   { return nil, s.err }
 func (s stubRepo) Get(context.Context, uint) (model.Note, error)              { return model.Note{}, s.err }
 func (s stubRepo) Update(_ context.Context, _ uint, n model.Note) (model.Note, error) {
 	return n, s.err
@@ -30,7 +30,9 @@ func (s stubRepo) Delete(context.Context, uint) error { return s.err }
 
 func stubRouter(repoErr error) *gin.Engine {
 	gin.SetMode(gin.TestMode)
-	return NewRouter(NewNoteHandler(service.NewNoteService(stubRepo{err: repoErr})), NewAuthHandler(service.NewAuthService(nil, "x")))
+	auth := service.NewAuthService(stubUsers{}, stubRefresh{}, testSecret)
+	return NewRouter(NewNoteHandler(service.NewNoteService(stubRepo{err: repoErr})), NewAuthHandler(auth),
+		NewAdminHandler(service.NewUserService(stubUsers{})))
 }
 
 // decode checks that the body has exactly the three standard fields.
@@ -54,7 +56,7 @@ func decode(t *testing.T, rec *httptest.ResponseRecorder) response.ErrorResponse
 }
 
 func TestValidationErrorFormat(t *testing.T) {
-	rec := serve(stubRouter(nil), "POST", "/api/v1/notes", `{"title":"x","priority":"urgent"}`)
+	rec := serveAs(stubRouter(nil), userToken(), "POST", "/api/v1/notes", `{"title":"x","priority":"urgent"}`)
 	if rec.Code != 400 {
 		t.Fatalf("code = %d", rec.Code)
 	}
@@ -67,7 +69,7 @@ func TestValidationErrorFormat(t *testing.T) {
 
 func TestMissingTitleAndLongBody(t *testing.T) {
 	body := `{"body":"` + strings.Repeat("a", 10001) + `"}`
-	er := decode(t, serve(stubRouter(nil), "POST", "/api/v1/notes", body))
+	er := decode(t, serveAs(stubRouter(nil), userToken(), "POST", "/api/v1/notes", body))
 	if er.Details["title"] != "is required" || er.Details["body"] != "must be at most 10000 characters" {
 		t.Errorf("got %+v", er)
 	}
@@ -75,7 +77,7 @@ func TestMissingTitleAndLongBody(t *testing.T) {
 
 func TestPriorityIsOptionalAndAccepted(t *testing.T) {
 	for _, body := range []string{`{"title":"Go"}`, `{"title":"Go","priority":"high"}`} {
-		if rec := serve(stubRouter(nil), "POST", "/api/v1/notes", body); rec.Code != 201 {
+		if rec := serveAs(stubRouter(nil), userToken(), "POST", "/api/v1/notes", body); rec.Code != 201 {
 			t.Errorf("%s -> %d %s", body, rec.Code, rec.Body.String())
 		}
 	}
@@ -102,7 +104,7 @@ func TestAllErrorsShareOneFormat(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			rec := serve(stubRouter(tc.repoErr), tc.method, tc.path, tc.body)
+			rec := serveAs(stubRouter(tc.repoErr), userToken(), tc.method, tc.path, tc.body)
 			if rec.Code != tc.code {
 				t.Fatalf("code = %d, want %d (%s)", rec.Code, tc.code, rec.Body.String())
 			}
@@ -138,7 +140,7 @@ func TestPanicReturnsStandard500AndServerKeepsRunning(t *testing.T) {
 			t.Fatalf("got %d %s", resp.StatusCode, data)
 		}
 	}
-	if rec := serve(r, "GET", "/api/v1/notes", ""); rec.Code != 200 {
+	if rec := serveAs(r, userToken(), "GET", "/api/v1/notes", ""); rec.Code != 200 {
 		t.Errorf("server unhealthy after panic: %d", rec.Code)
 	}
 }

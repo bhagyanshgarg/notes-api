@@ -20,9 +20,9 @@ func Connect(dsn string) (*gorm.DB, error) {
 	return db, nil
 }
 
-// Migrate creates or updates the notes and users tables.
+// Migrate creates or updates the notes, users and refresh_tokens tables.
 func Migrate(db *gorm.DB) error {
-	if err := db.AutoMigrate(&model.Note{}, &model.User{}); err != nil {
+	if err := db.AutoMigrate(&model.Note{}, &model.User{}, &model.RefreshToken{}); err != nil {
 		return fmt.Errorf("migrate: %w", err)
 	}
 	return nil

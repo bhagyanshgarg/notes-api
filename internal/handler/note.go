@@ -31,20 +31,25 @@ func NewNoteHandler(svc *service.NoteService) *NoteHandler {
 }
 
 // NewRouter builds the engine: logger, panic recovery, the single error
-// handler, and the /api/v1 notes and auth routes.
-func NewRouter(h *NoteHandler, auth *AuthHandler) *gin.Engine {
+// handler, the public auth routes, and the token-protected notes and admin routes.
+func NewRouter(h *NoteHandler, auth *AuthHandler, admin *AdminHandler) *gin.Engine {
 	response.UseJSONFieldNames()
 	r := gin.New()
 	r.Use(gin.Logger(), Recovery(), ErrorHandler())
 	r.NoRoute(func(c *gin.Context) { _ = c.Error(response.NotFound("Route not found")) })
 
 	v1 := r.Group("/api/v1")
-	v1.POST("/notes", h.create)
-	v1.GET("/notes", h.list)
-	v1.GET("/notes/:id", h.get)
-	v1.PUT("/notes/:id", h.update)
-	v1.DELETE("/notes/:id", h.delete)
-	auth.register(v1)
+	auth.registerPublic(v1)
+
+	protected := v1.Group("", AuthRequired(auth.svc)) // everything below needs a valid access token
+	protected.GET("/auth/me", auth.me)
+	protected.POST("/notes", h.create)
+	protected.GET("/notes", h.list)
+	protected.GET("/notes/:id", h.get)
+	protected.PUT("/notes/:id", h.update)
+	protected.DELETE("/notes/:id", h.delete)
+
+	admin.register(protected.Group("/admin", RequireRole(service.RoleAdmin)))
 	return r
 }
 
@@ -54,7 +59,7 @@ func (h *NoteHandler) create(c *gin.Context) {
 		_ = c.Error(err)
 		return
 	}
-	note, err := h.svc.Create(c.Request.Context(), req.Title, req.Body, req.Priority, req.Pinned)
+	note, err := h.svc.Create(c.Request.Context(), actor(c), req.Title, req.Body, req.Priority, req.Pinned)
 	if err != nil {
 		_ = c.Error(err)
 		return
@@ -63,7 +68,7 @@ func (h *NoteHandler) create(c *gin.Context) {
 }
 
 func (h *NoteHandler) list(c *gin.Context) {
-	notes, err := h.svc.List(c.Request.Context(), searchParam(c))
+	notes, err := h.svc.List(c.Request.Context(), actor(c), searchParam(c))
 	if err != nil {
 		_ = c.Error(err)
 		return
@@ -76,7 +81,7 @@ func (h *NoteHandler) get(c *gin.Context) {
 	if !ok {
 		return
 	}
-	note, err := h.svc.Get(c.Request.Context(), id)
+	note, err := h.svc.Get(c.Request.Context(), actor(c), id)
 	if err != nil {
 		_ = c.Error(err)
 		return
@@ -94,7 +99,7 @@ func (h *NoteHandler) update(c *gin.Context) {
 		_ = c.Error(err)
 		return
 	}
-	note, err := h.svc.Update(c.Request.Context(), id, req.Title, req.Body, req.Priority, req.Pinned)
+	note, err := h.svc.Update(c.Request.Context(), actor(c), id, req.Title, req.Body, req.Priority, req.Pinned)
 	if err != nil {
 		_ = c.Error(err)
 		return
@@ -107,7 +112,7 @@ func (h *NoteHandler) delete(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := h.svc.Delete(c.Request.Context(), id); err != nil {
+	if err := h.svc.Delete(c.Request.Context(), actor(c), id); err != nil {
 		_ = c.Error(err)
 		return
 	}
