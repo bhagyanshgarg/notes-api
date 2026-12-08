@@ -28,7 +28,7 @@ func (m *memNotes) Create(_ context.Context, n model.Note) (model.Note, error) {
 	return n, nil
 }
 
-func (m *memNotes) List(_ context.Context, userID uint, _ string) ([]model.Note, error) {
+func (m *memNotes) List(_ context.Context, userID uint, _ string, _ NoteSort) ([]model.Note, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := []model.Note{}
@@ -163,7 +163,7 @@ func TestListShowsOnlyOwnNotes(t *testing.T) {
 	svc.Create(ctx, bob, "Bob one", "", "", false)
 
 	for actor, want := range map[Actor]int{alice: 2, bob: 1, admin: 0} {
-		if got, _ := svc.List(ctx, actor, ""); len(got) != want {
+		if got, _ := svc.List(ctx, actor, "", ""); len(got) != want {
 			t.Errorf("actor %+v sees %d notes, want %d", actor, len(got), want)
 		}
 	}

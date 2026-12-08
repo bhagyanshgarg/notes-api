@@ -20,6 +20,7 @@ const (
 	CodeUnauthorized     = "UNAUTHORIZED"
 	CodeConflict         = "CONFLICT"
 	CodeForbidden        = "FORBIDDEN"
+	CodeRateLimited      = "RATE_LIMITED"
 	CodeInternal         = "INTERNAL"
 )
 

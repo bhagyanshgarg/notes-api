@@ -31,10 +31,10 @@ func NewAuthHandler(svc *service.AuthService) *AuthHandler {
 	return &AuthHandler{svc: svc}
 }
 
-// registerPublic adds the routes that need no token.
-func (h *AuthHandler) registerPublic(v1 *gin.RouterGroup) {
+// registerPublic adds the routes that need no token; loginLimit guards login only.
+func (h *AuthHandler) registerPublic(v1 *gin.RouterGroup, loginLimit gin.HandlerFunc) {
 	v1.POST("/auth/register", h.registerUser)
-	v1.POST("/auth/login", h.login)
+	v1.POST("/auth/login", loginLimit, h.login)
 	v1.POST("/auth/refresh", h.refresh)
 	v1.POST("/auth/logout", h.logout)
 }

@@ -31,8 +31,8 @@ func (r *GormNoteRepository) Create(ctx context.Context, n model.Note) (model.No
 // List returns one user's notes newest first. The search text is passed as a query
 // parameter, never joined into the SQL, so it cannot inject SQL; LIKE
 // wildcards typed by the user are escaped so they match literally.
-func (r *GormNoteRepository) List(ctx context.Context, userID uint, search string) ([]model.Note, error) {
-	q := r.db.WithContext(ctx).Where("user_id = ?", userID).Order("created_at DESC").Order("id DESC")
+func (r *GormNoteRepository) List(ctx context.Context, userID uint, search string, sort service.NoteSort) ([]model.Note, error) {
+	q := r.db.WithContext(ctx).Where("user_id = ?", userID).Order(orderBy(sort))
 	if search != "" {
 		q = q.Where("title ILIKE ?", "%"+escapeLike(search)+"%")
 	}
@@ -73,6 +73,25 @@ func (r *GormNoteRepository) Delete(ctx context.Context, id uint) error {
 		return service.ErrNotFound
 	}
 	return nil
+}
+
+// orderBy maps an allow-listed sort to a fixed ORDER BY clause. Anything else
+// falls back to newest first, so nothing the client sent is ever put into SQL.
+func orderBy(sort service.NoteSort) string {
+	switch sort {
+	case service.SortOldest:
+		return "created_at ASC, id ASC"
+	case service.SortTitleAsc:
+		return "title ASC, id ASC"
+	case service.SortTitleDesc:
+		return "title DESC, id DESC"
+	case service.SortUpdated:
+		return "updated_at DESC, id DESC"
+	case service.SortStalest:
+		return "updated_at ASC, id ASC"
+	default:
+		return "created_at DESC, id DESC"
+	}
 }
 
 func escapeLike(s string) string {

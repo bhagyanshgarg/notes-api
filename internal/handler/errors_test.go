@@ -21,18 +21,22 @@ import (
 type stubRepo struct{ err error }
 
 func (s stubRepo) Create(_ context.Context, n model.Note) (model.Note, error) { return n, s.err }
-func (s stubRepo) List(context.Context, uint, string) ([]model.Note, error)   { return nil, s.err }
-func (s stubRepo) Get(context.Context, uint) (model.Note, error)              { return model.Note{}, s.err }
+func (s stubRepo) List(context.Context, uint, string, service.NoteSort) ([]model.Note, error) {
+	return nil, s.err
+}
+func (s stubRepo) Get(context.Context, uint) (model.Note, error) { return model.Note{}, s.err }
 func (s stubRepo) Update(_ context.Context, _ uint, n model.Note) (model.Note, error) {
 	return n, s.err
 }
 func (s stubRepo) Delete(context.Context, uint) error { return s.err }
 
-func stubRouter(repoErr error) *gin.Engine {
+func stubRouter(repoErr error) *gin.Engine { return stubRouterWith(repoErr, Options{}) }
+
+func stubRouterWith(repoErr error, opts Options) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	auth := service.NewAuthService(stubUsers{}, stubRefresh{}, testSecret)
 	return NewRouter(NewNoteHandler(service.NewNoteService(stubRepo{err: repoErr})), NewAuthHandler(auth),
-		NewAdminHandler(service.NewUserService(stubUsers{})))
+		NewAdminHandler(service.NewUserService(stubUsers{})), opts)
 }
 
 // decode checks that the body has exactly the three standard fields.

@@ -6,10 +6,12 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/bhagyanshgarg/notes-api/internal/service"
+	"github.com/bhagyanshgarg/notes-api/pkg/ratelimit"
 	"github.com/bhagyanshgarg/notes-api/pkg/response"
 )
 
@@ -30,16 +32,42 @@ func NewNoteHandler(svc *service.NoteService) *NoteHandler {
 	return &NoteHandler{svc: svc}
 }
 
-// NewRouter builds the engine: logger, panic recovery, the single error
-// handler, the public auth routes, and the token-protected notes and admin routes.
-func NewRouter(h *NoteHandler, auth *AuthHandler, admin *AdminHandler) *gin.Engine {
+// Options configures the cross-cutting security features of the router.
+// The zero value switches CORS and rate limiting off.
+type Options struct {
+	CORSAllowedOrigins []string      // browser origins allowed to call the API
+	TrustedProxies     []string      // proxies whose X-Forwarded-For is believed; empty = none
+	RateLimit          int           // requests per Window per client IP, all routes; 0 = off
+	LoginRateLimit     int           // login attempts per Window per client IP; 0 = off
+	Window             time.Duration // length of the rate-limit window
+}
+
+// NewRouter builds the engine: security headers, logger, panic recovery, the
+// single error handler, CORS, the global rate limit, the public auth routes,
+// and the token-protected notes and admin routes.
+func NewRouter(h *NoteHandler, auth *AuthHandler, admin *AdminHandler, opts Options) *gin.Engine {
 	response.UseJSONFieldNames()
 	r := gin.New()
-	r.Use(gin.Logger(), Recovery(), ErrorHandler())
-	r.NoRoute(func(c *gin.Context) { _ = c.Error(response.NotFound("Route not found")) })
+	// Never believe X-Forwarded-For unless the peer is a listed proxy; otherwise
+	// anyone could pick their own IP and dodge the rate limit.
+	if err := r.SetTrustedProxies(opts.TrustedProxies); err != nil {
+		panic(err) // config.Load has already validated the list
+	}
+	r.Use(SecurityHeaders(), gin.Logger(), Recovery(), ErrorHandler())
+	if len(opts.CORSAllowedOrigins) > 0 {
+		r.Use(CORS(opts.CORSAllowedOrigins))
+	}
+	if opts.RateLimit > 0 {
+		r.Use(RateLimit(ratelimit.New(opts.RateLimit, opts.Window)))
+	}
+	r.NoRoute(func(c *gin.Context) { _ = c.Error(response.NotFound("route not found")) })
 
 	v1 := r.Group("/api/v1")
-	auth.registerPublic(v1)
+	var loginLimit gin.HandlerFunc = func(c *gin.Context) { c.Next() }
+	if opts.LoginRateLimit > 0 {
+		loginLimit = RateLimit(ratelimit.New(opts.LoginRateLimit, opts.Window))
+	}
+	auth.registerPublic(v1, loginLimit)
 
 	protected := v1.Group("", AuthRequired(auth.svc)) // everything below needs a valid access token
 	protected.GET("/auth/me", auth.me)
@@ -68,7 +96,7 @@ func (h *NoteHandler) create(c *gin.Context) {
 }
 
 func (h *NoteHandler) list(c *gin.Context) {
-	notes, err := h.svc.List(c.Request.Context(), actor(c), searchParam(c))
+	notes, err := h.svc.List(c.Request.Context(), actor(c), searchParam(c), c.Query("sort"))
 	if err != nil {
 		_ = c.Error(err)
 		return

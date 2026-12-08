@@ -49,7 +49,7 @@ func newEnv(t *testing.T) testEnv {
 	return testEnv{db: db, r: NewRouter(
 		NewNoteHandler(service.NewNoteService(repository.NewGormNoteRepository(db))),
 		NewAuthHandler(service.NewAuthService(users, repository.NewGormRefreshTokenRepository(db), testSecret)),
-		NewAdminHandler(service.NewUserService(users)))}
+		NewAdminHandler(service.NewUserService(users)), Options{})}
 }
 
 const testSecret = "0123456789abcdef0123456789abcdef"
@@ -324,5 +324,67 @@ func TestRefreshAndLogoutOverHTTP(t *testing.T) {
 	}
 	if rec := serve(r, "POST", "/api/v1/auth/refresh", `{}`); rec.Code != 400 {
 		t.Errorf("refresh without a token = %d, want 400", rec.Code)
+	}
+}
+
+func TestInjectionSearchOnlyReturnsOwnMatchingNotes(t *testing.T) {
+	r := newRouter(t)
+	a := signup(t, r, "ana@example.com")
+	b := signup(t, r, "bob@example.com")
+	serveAs(r, a, "POST", "/api/v1/notes", `{"title":"Ana ' OR '1'='1 note"}`)
+	serveAs(r, a, "POST", "/api/v1/notes", `{"title":"Ana private"}`)
+	serveAs(r, b, "POST", "/api/v1/notes", `{"title":"Bob ' OR '1'='1 note"}`)
+	serveAs(r, b, "POST", "/api/v1/notes", `{"title":"Bob private"}`)
+
+	attacks := map[string][]string{
+		"' OR '1'='1":                    {"Ana ' OR '1'='1 note"}, // matches the title text literally, only in Ana's notes
+		"x' OR '1'='1":                   {},                       // injection: matches nothing, must not widen the query
+		"') OR 1=1 --":                   {},
+		"'; DROP TABLE notes; --":        {},
+		"' UNION SELECT * FROM users --": {},
+	}
+	for q, want := range attacks {
+		rec := serveAs(r, a, "GET", "/api/v1/notes?search="+url.QueryEscape(q), "")
+		if rec.Code != 200 {
+			t.Errorf("search %q = %d %s", q, rec.Code, rec.Body.String())
+			continue
+		}
+		if got := titles(t, rec); strings.Join(got, "|") != strings.Join(want, "|") {
+			t.Errorf("search %q returned %v, want %v", q, got, want)
+		}
+	}
+	if got := titles(t, serveAs(r, b, "GET", "/api/v1/notes", "")); len(got) != 2 {
+		t.Errorf("table damaged for bob: %v", got)
+	}
+}
+
+func TestSortAllowList(t *testing.T) {
+	r := newRouter(t)
+	tok := signup(t, r, "ana@example.com")
+	for _, title := range []string{"Banana", "Apple", "Cherry"} {
+		serveAs(r, tok, "POST", "/api/v1/notes", `{"title":"`+title+`"}`)
+	}
+	order := map[string]string{
+		"":            "Cherry,Apple,Banana", // default: newest first
+		"-created_at": "Cherry,Apple,Banana",
+		"created_at":  "Banana,Apple,Cherry",
+		"title":       "Apple,Banana,Cherry",
+		"-title":      "Cherry,Banana,Apple",
+	}
+	for sort, want := range order {
+		rec := serveAs(r, tok, "GET", "/api/v1/notes?sort="+url.QueryEscape(sort), "")
+		if got := strings.Join(titles(t, rec), ","); rec.Code != 200 || got != want {
+			t.Errorf("sort=%q -> %d %s, want %s", sort, rec.Code, got, want)
+		}
+	}
+
+	for _, bad := range []string{"password", "title; DROP TABLE notes", "title DESC", "id", "(select 1)", "TITLE", "user_id", "title,id"} {
+		rec := serveAs(r, tok, "GET", "/api/v1/notes?sort="+url.QueryEscape(bad), "")
+		if rec.Code != 400 || !strings.Contains(rec.Body.String(), `"sort"`) {
+			t.Errorf("sort=%q -> %d %s, want 400 naming the sort field", bad, rec.Code, rec.Body.String())
+		}
+	}
+	if got := titles(t, serveAs(r, tok, "GET", "/api/v1/notes", "")); len(got) != 3 {
+		t.Errorf("table damaged: %v", got)
 	}
 }
