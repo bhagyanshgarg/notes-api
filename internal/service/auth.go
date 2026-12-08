@@ -10,6 +10,7 @@ import (
 	"net/mail"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -72,11 +73,13 @@ type accessClaims struct {
 }
 
 type AuthService struct {
-	users   UserRepository
-	refresh RefreshTokenRepository
-	secret  []byte
-	cost    int
-	now     func() time.Time
+	timingOnce sync.Once
+	timing     []byte
+	users      UserRepository
+	refresh    RefreshTokenRepository
+	secret     []byte
+	cost       int
+	now        func() time.Time
 }
 
 func NewAuthService(users UserRepository, refresh RefreshTokenRepository, jwtSecret string) *AuthService {
@@ -110,7 +113,7 @@ func (s *AuthService) Login(ctx context.Context, email, password string) (TokenP
 	u, err := s.users.FindByEmail(ctx, normalizeEmail(email))
 	if errors.Is(err, ErrNotFound) {
 		// Spend the same time as a real check so timing does not reveal the email.
-		_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(password))
+		_ = bcrypt.CompareHashAndPassword(s.timingHash(), []byte(password))
 		return TokenPair{}, ErrInvalidCredentials
 	}
 	if err != nil {
@@ -217,5 +220,12 @@ func hashToken(raw string) string {
 
 func normalizeEmail(email string) string { return strings.ToLower(strings.TrimSpace(email)) }
 
-// dummyHash is a valid bcrypt hash of a random password, used only to equalise timing.
-var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("not-a-real-password"), BcryptCost)
+// timingHash is a valid bcrypt hash at the service's cost, made on first use
+// (not at package init, so importing the package stays fast) and used only to
+// equalise login timing for unknown emails.
+func (s *AuthService) timingHash() []byte {
+	s.timingOnce.Do(func() {
+		s.timing, _ = bcrypt.GenerateFromPassword([]byte("not-a-real-password"), s.cost)
+	})
+	return s.timing
+}

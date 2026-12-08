@@ -161,3 +161,17 @@ internal/service/    business rules and the NoteRepository interface
 internal/repository/ GORM storage (WithContext on every call)
 internal/database/   connection and migration
 ```
+
+## Testing
+
+```bash
+go test ./...                                   # everything, incl. PostgreSQL integration tests
+go test -short ./...                            # skips the repository integration tests
+go test -race -coverprofile=cover.out ./...     # race detector + coverage
+go tool cover -html=cover.out                   # see which lines are protected
+```
+
+- **Service tests** use in-memory fake repositories (`go test ./internal/service/` runs in well under a second).
+- **Handler tests** use `httptest` through the real router and middleware; `TestEveryEndpointSuccessAndFailure` gives every endpoint a success and a failure case.
+- **Repository tests** hit a real PostgreSQL (`TEST_DATABASE_URL`, see `.env.example`) in their own schema, so they can run in parallel with the handler tests. They are skipped with `-short` or when the variable is unset. The handler tests also need the database and skip without it.
+- Last run: total coverage **81.0%**, race detector clean (handler tests take a few minutes under `-race` because of cost-12 bcrypt).

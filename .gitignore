@@ -1,2 +1,4 @@
 .env
 notes-api
+cover.out
+coverage.html
