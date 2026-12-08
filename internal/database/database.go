@@ -2,6 +2,7 @@
 package database
 
 import (
+	"context"
 	"fmt"
 
 	"gorm.io/driver/postgres"
@@ -26,4 +27,22 @@ func Migrate(db *gorm.DB) error {
 		return fmt.Errorf("migrate: %w", err)
 	}
 	return nil
+}
+
+// Ping checks that the database answers; /readyz uses it.
+func Ping(ctx context.Context, db *gorm.DB) error {
+	sqlDB, err := db.DB()
+	if err != nil {
+		return err
+	}
+	return sqlDB.PingContext(ctx)
+}
+
+// Close releases the connection pool at shutdown.
+func Close(db *gorm.DB) error {
+	sqlDB, err := db.DB()
+	if err != nil {
+		return err
+	}
+	return sqlDB.Close()
 }

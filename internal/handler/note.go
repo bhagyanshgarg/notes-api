@@ -2,6 +2,7 @@
 package handler
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 
 	"github.com/bhagyanshgarg/notes-api/internal/service"
 	"github.com/bhagyanshgarg/notes-api/pkg/ratelimit"
@@ -35,11 +37,13 @@ func NewNoteHandler(svc *service.NoteService) *NoteHandler {
 // Options configures the cross-cutting security features of the router.
 // The zero value switches CORS and rate limiting off.
 type Options struct {
-	CORSAllowedOrigins []string      // browser origins allowed to call the API
-	TrustedProxies     []string      // proxies whose X-Forwarded-For is believed; empty = none
-	RateLimit          int           // requests per Window per client IP, all routes; 0 = off
-	LoginRateLimit     int           // login attempts per Window per client IP; 0 = off
-	Window             time.Duration // length of the rate-limit window
+	CORSAllowedOrigins []string                    // browser origins allowed to call the API
+	TrustedProxies     []string                    // proxies whose X-Forwarded-For is believed; empty = none
+	RateLimit          int                         // requests per Window per client IP, all routes; 0 = off
+	LoginRateLimit     int                         // login attempts per Window per client IP; 0 = off
+	Window             time.Duration               // length of the rate-limit window
+	Logger             *zap.Logger                 // nil = no logging
+	Ready              func(context.Context) error // checked by /readyz; nil = always ready
 }
 
 // NewRouter builds the engine: security headers, logger, panic recovery, the
@@ -53,7 +57,14 @@ func NewRouter(h *NoteHandler, auth *AuthHandler, admin *AdminHandler, opts Opti
 	if err := r.SetTrustedProxies(opts.TrustedProxies); err != nil {
 		panic(err) // config.Load has already validated the list
 	}
-	r.Use(SecurityHeaders(), gin.Logger(), Recovery(), ErrorHandler())
+	log := opts.Logger
+	if log == nil {
+		log = zap.NewNop()
+	}
+	r.Use(RequestID(), SecurityHeaders(), RequestLogger(log), Recovery(log), ErrorHandler(log))
+	// Probes are registered before CORS and the rate limit, so a busy platform
+	// checking every second can never be answered with 429.
+	registerHealth(r, log, opts.Ready)
 	if len(opts.CORSAllowedOrigins) > 0 {
 		r.Use(CORS(opts.CORSAllowedOrigins))
 	}

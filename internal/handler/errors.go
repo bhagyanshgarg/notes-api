@@ -4,10 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"log/slog"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 
 	"github.com/bhagyanshgarg/notes-api/internal/service"
 	"github.com/bhagyanshgarg/notes-api/pkg/response"
@@ -15,19 +15,19 @@ import (
 
 // ErrorHandler is the only place that turns an error into an HTTP response.
 // Handlers just call c.Error(err) and return.
-func ErrorHandler() gin.HandlerFunc {
+func ErrorHandler(log *zap.Logger) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Next()
 
 		if len(c.Errors) == 0 || c.Writer.Written() {
 			return
 		}
-		status, body := toResponse(c, c.Errors.Last().Err)
+		status, body := toResponse(c, log, c.Errors.Last().Err)
 		c.JSON(status, body)
 	}
 }
 
-func toResponse(c *gin.Context, err error) (int, response.ErrorResponse) {
+func toResponse(c *gin.Context, log *zap.Logger, err error) (int, response.ErrorResponse) {
 	var (
 		appErr    *AppErr
 		invalid   *service.InvalidError
@@ -66,7 +66,7 @@ func toResponse(c *gin.Context, err error) (int, response.ErrorResponse) {
 		return invalidBody(nil)
 	default:
 		// Unexpected: log the details, send a short message. Raw errors leak internals.
-		slog.Error("request failed", "method", c.Request.Method, "path", c.Request.URL.Path, "error", err)
+		requestLog(c, log).Error("request failed", zap.String("method", c.Request.Method), zap.String("path", c.Request.URL.Path), zap.Error(err))
 		return http.StatusInternalServerError, response.ErrorResponse{Code: response.CodeInternal, Message: "Something went wrong"}
 	}
 }
@@ -80,9 +80,9 @@ func (*badIDError) Error() string { return "id must be a positive number" }
 type AppErr = response.AppError
 
 // Recovery turns a panic into the standard 500 body: no dropped connection, no stack trace for the client.
-func Recovery() gin.HandlerFunc {
+func Recovery(log *zap.Logger) gin.HandlerFunc {
 	return gin.CustomRecovery(func(c *gin.Context, recovered any) {
-		slog.Error("panic recovered", "method", c.Request.Method, "path", c.Request.URL.Path, "panic", recovered)
+		requestLog(c, log).Error("panic recovered", zap.String("method", c.Request.Method), zap.String("path", c.Request.URL.Path), zap.Any("panic", recovered), zap.Stack("stack"))
 		c.AbortWithStatusJSON(http.StatusInternalServerError, response.ErrorResponse{Code: response.CodeInternal, Message: "Something went wrong"})
 	})
 }

@@ -162,6 +162,13 @@ internal/repository/ GORM storage (WithContext on every call)
 internal/database/   connection and migration
 ```
 
+## Operations
+
+- **Logging:** structured logs with zap. `APP_ENV=production` (default) writes JSON; `APP_ENV=development` writes readable coloured lines. `LOG_LEVEL` sets the level. One line per request: `request_id`, `method`, `path`, `route`, `status`, `latency`, `bytes`, `client_ip` and `user_id` (when logged in). The query string is not logged. 5xx lines are `error`, 4xx `warn`.
+- **Request ID:** every response has `X-Request-ID`, the same ID as in the log lines (also on the "request failed", "panic recovered" and "not ready" lines). A caller-supplied ID is kept only if it is at most 64 characters of `A-Z a-z 0-9 - _ .`; otherwise a new one is made.
+- **Health:** `GET /healthz` is 200 while the process runs (no database call). `GET /readyz` pings the database (2 s timeout) and returns 503 when it is down. Both skip CORS and the rate limit and are logged at `debug` only.
+- **Graceful shutdown:** Ctrl+C or SIGTERM stops new connections and waits up to 10 s for running requests, then closes the database. Proven in `internal/server/server_test.go`.
+
 ## Testing
 
 ```bash
