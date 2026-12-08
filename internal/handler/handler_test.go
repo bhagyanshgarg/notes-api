@@ -21,7 +21,7 @@ import (
 
 // newRouter wires the layers like cmd/api/main.go and starts from an empty
 // table. These tests need PostgreSQL: set TEST_DATABASE_URL, or they are skipped.
-func newRouter(t *testing.T) *gin.Engine { return newEnv(t).r }
+func newTestRouter(t *testing.T) *gin.Engine { return newEnv(t).r }
 
 type testEnv struct {
 	r  *gin.Engine
@@ -108,7 +108,7 @@ func titles(t *testing.T, rec *httptest.ResponseRecorder) []string {
 }
 
 func TestStatusCodes(t *testing.T) {
-	r := newRouter(t)
+	r := newTestRouter(t)
 	tok := signup(t, r, "ana@example.com")
 	steps := []struct {
 		method, path, body string
@@ -137,7 +137,7 @@ func TestStatusCodes(t *testing.T) {
 }
 
 func TestDeleteHasNoBody(t *testing.T) {
-	r := newRouter(t)
+	r := newTestRouter(t)
 	tok := signup(t, r, "ana@example.com")
 	serveAs(r, tok, "POST", "/api/v1/notes", `{"title":"temp"}`)
 	if rec := serveAs(r, tok, "DELETE", "/api/v1/notes/1", ""); rec.Code != 204 || rec.Body.Len() != 0 {
@@ -146,7 +146,7 @@ func TestDeleteHasNoBody(t *testing.T) {
 }
 
 func TestUpdateChangesFields(t *testing.T) {
-	r := newRouter(t)
+	r := newTestRouter(t)
 	tok := signup(t, r, "ana@example.com")
 	serveAs(r, tok, "POST", "/api/v1/notes", `{"title":"Go project","body":"Finish"}`)
 	var n model.Note
@@ -157,7 +157,7 @@ func TestUpdateChangesFields(t *testing.T) {
 }
 
 func TestListNewestFirstAndSearch(t *testing.T) {
-	r := newRouter(t)
+	r := newTestRouter(t)
 	tok := signup(t, r, "ana@example.com")
 	for _, title := range []string{"Go project", "Shopping list", "Learn GO"} {
 		serveAs(r, tok, "POST", "/api/v1/notes", `{"title":"`+title+`"}`)
@@ -171,7 +171,7 @@ func TestListNewestFirstAndSearch(t *testing.T) {
 }
 
 func TestSearchIsSafe(t *testing.T) {
-	r := newRouter(t)
+	r := newTestRouter(t)
 	tok := signup(t, r, "ana@example.com")
 	serveAs(r, tok, "POST", "/api/v1/notes", `{"title":"Go project"}`)
 	attacks := []string{
@@ -195,7 +195,7 @@ func TestSearchIsSafe(t *testing.T) {
 }
 
 func TestRegisterAndLoginOverHTTP(t *testing.T) {
-	r := newRouter(t)
+	r := newTestRouter(t)
 	steps := []struct {
 		path, body string
 		code       int
@@ -226,7 +226,7 @@ func TestRegisterAndLoginOverHTTP(t *testing.T) {
 }
 
 func TestOwnershipOverHTTP(t *testing.T) {
-	r := newRouter(t)
+	r := newTestRouter(t)
 	a := signup(t, r, "ana@example.com")
 	b := signup(t, r, "bob@example.com")
 
@@ -328,7 +328,7 @@ func TestRefreshAndLogoutOverHTTP(t *testing.T) {
 }
 
 func TestInjectionSearchOnlyReturnsOwnMatchingNotes(t *testing.T) {
-	r := newRouter(t)
+	r := newTestRouter(t)
 	a := signup(t, r, "ana@example.com")
 	b := signup(t, r, "bob@example.com")
 	serveAs(r, a, "POST", "/api/v1/notes", `{"title":"Ana ' OR '1'='1 note"}`)
@@ -359,7 +359,7 @@ func TestInjectionSearchOnlyReturnsOwnMatchingNotes(t *testing.T) {
 }
 
 func TestSortAllowList(t *testing.T) {
-	r := newRouter(t)
+	r := newTestRouter(t)
 	tok := signup(t, r, "ana@example.com")
 	for _, title := range []string{"Banana", "Apple", "Cherry"} {
 		serveAs(r, tok, "POST", "/api/v1/notes", `{"title":"`+title+`"}`)
