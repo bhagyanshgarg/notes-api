@@ -86,3 +86,25 @@ func TestListsDefaultToEmpty(t *testing.T) {
 		t.Errorf("cfg = %+v, err = %v", cfg, err)
 	}
 }
+
+func TestAppEnv(t *testing.T) {
+	for _, tc := range []struct {
+		env, want string
+		wantErr   bool
+	}{
+		{"", "production", false},
+		{"development", "development", false},
+		{"PRODUCTION", "production", false},
+		{"staging", "", true},
+	} {
+		t.Run(tc.env, func(t *testing.T) {
+			t.Setenv("DATABASE_URL", "x")
+			t.Setenv("JWT_SECRET", strings.Repeat("s", 32))
+			t.Setenv("APP_ENV", tc.env)
+			cfg, err := Load()
+			if (err != nil) != tc.wantErr || (err == nil && cfg.AppEnv != tc.want) {
+				t.Fatalf("AppEnv = %q, err = %v; want %q (err %v)", cfg.AppEnv, err, tc.want, tc.wantErr)
+			}
+		})
+	}
+}
